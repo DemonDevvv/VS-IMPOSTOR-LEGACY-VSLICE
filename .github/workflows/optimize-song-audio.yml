@@ -1,0 +1,113 @@
+name: Optimize song audio
+
+on:
+  push:
+    paths:
+      - ".github/workflows/optimize-song-audio.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  optimize:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Install FFmpeg
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg
+
+      - name: Re-encode only high-bitrate Vorbis songs
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          import subprocess
+          from pathlib import Path
+
+          threshold_bps = 192_000
+          quality = "5"
+          scanned = changed = skipped = 0
+
+          def probe(path):
+              result = subprocess.run(
+                  [
+                      "ffprobe", "-v", "error",
+                      "-show_entries", "format=duration:stream=codec_name",
+                      "-of", "json", str(path),
+                  ],
+                  check=True, capture_output=True, text=True,
+              )
+              data = json.loads(result.stdout)
+              streams = data.get("streams", [])
+              duration = float(data.get("format", {}).get("duration") or 0)
+              codec = streams[0].get("codec_name") if streams else None
+              return codec, duration
+
+          for path in sorted(Path("songs").rglob("*.ogg")):
+              scanned += 1
+              try:
+                  codec, duration = probe(path)
+                  original_size = path.stat().st_size
+                  if codec != "vorbis" or duration <= 0:
+                      skipped += 1
+                      print(f"SKIP unsupported/unknown: {path}")
+                      continue
+
+                  bitrate = original_size * 8 / duration
+                  if bitrate <= threshold_bps:
+                      skipped += 1
+                      continue
+
+                  temp = path.with_name(path.stem + ".optimized.ogg")
+                  try:
+                      subprocess.run(
+                          [
+                              "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
+                              "-i", str(path), "-map", "0:a:0", "-map_metadata", "0",
+                              "-vn", "-c:a", "libvorbis", "-q:a", quality, str(temp),
+                          ],
+                          check=True,
+                      )
+                      new_size = temp.stat().st_size
+                      if new_size < original_size * 0.95:
+                          os.replace(temp, path)
+                          changed += 1
+                          print(
+                              f"OPTIMIZED {path}: {original_size / 1048576:.2f} MiB"
+                              f" -> {new_size / 1048576:.2f} MiB"
+                          )
+                      else:
+                          skipped += 1
+                          print(f"KEEP (saving under 5%): {path}")
+                  finally:
+                      if temp.exists():
+                          temp.unlink()
+              except Exception as error:
+                  skipped += 1
+                  print(f"KEEP (processing error): {path}: {error}")
+
+          print(
+              f"\nSummary: scanned={scanned}, optimized={changed}, "
+              f"kept/skipped={skipped}"
+          )
+          PY
+
+      - name: Commit optimized songs
+        shell: bash
+        run: |
+          if git diff --quiet -- songs; then
+            echo "No songs qualified for optimization."
+            exit 0
+          fi
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add songs
+          git commit -m "Optimize high-bitrate song audio"
+          git push
