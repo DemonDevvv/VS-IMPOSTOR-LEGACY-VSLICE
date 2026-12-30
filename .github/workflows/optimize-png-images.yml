@@ -1,0 +1,42 @@
+name: Optimize PNG images (lossless)
+
+on:
+  workflow_run:
+    workflows: ["Optimize song audio"]
+    types: [completed]
+    branches: [main]
+
+permissions:
+  contents: write
+
+jobs:
+  optimize:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: Install oxipng
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y oxipng
+
+      - name: Optimize PNG files without quality loss
+        run: |
+          oxipng -o 4 --preserve --quiet --recursive images shared/images
+
+      - name: Commit optimized images
+        shell: bash
+        run: |
+          if git diff --quiet -- images shared/images; then
+            echo "No PNG files could be reduced."
+            exit 0
+          fi
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add images shared/images
+          git commit -m "Optimize PNG images losslessly"
+          git push
