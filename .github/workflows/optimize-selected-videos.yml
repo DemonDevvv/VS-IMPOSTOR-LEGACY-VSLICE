@@ -1,0 +1,102 @@
+name: Optimize selected videos
+
+on:
+  push:
+    paths:
+      - ".github/workflows/optimize-selected-videos.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  optimize:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Install FFmpeg
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg
+
+      - name: Re-encode selected videos safely
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import os
+          import subprocess
+          from pathlib import Path
+
+          # CRF 18 for the hand-drawn week 3 animations; CRF 21 for the others.
+          settings = {
+              "videos/videos/week1/post-week1.mp4": 21,
+              "videos/videos/creditsLEGACY.mp4": 21,
+              "videos/videos/delusion.mp4": 21,
+              "videos/videos/week1/sabotage.mp4": 21,
+              "videos/videos/henry/henryEnd.mp4": 21,
+              "videos/videos/week3/danger.mp4": 18,
+              "videos/videos/week3/oversight.mp4": 18,
+          }
+
+          optimized = 0
+          kept = 0
+
+          for filename, crf in settings.items():
+              source = Path(filename)
+              if not source.is_file():
+                  raise SystemExit(f"Required video is missing: {filename}")
+
+              original_size = source.stat().st_size
+              temporary = source.with_name(source.stem + ".optimized.mp4")
+
+              try:
+                  subprocess.run(
+                      [
+                          "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
+                          "-i", str(source),
+                          "-map", "0",
+                          "-map_metadata", "0",
+                          "-c", "copy",
+                          "-c:v:0", "libx264",
+                          "-preset", "slow",
+                          "-crf", str(crf),
+                          "-movflags", "+faststart",
+                          str(temporary),
+                      ],
+                      check=True,
+                  )
+
+                  new_size = temporary.stat().st_size
+                  if new_size < original_size:
+                      os.replace(temporary, source)
+                      optimized += 1
+                      print(
+                          f"OPTIMIZED {filename}: "
+                          f"{original_size / 1048576:.2f} MiB -> "
+                          f"{new_size / 1048576:.2f} MiB (CRF {crf})"
+                      )
+                  else:
+                      kept += 1
+                      print(f"KEPT original (re-encode was not smaller): {filename}")
+              finally:
+                  if temporary.exists():
+                      temporary.unlink()
+
+          print(f"\nSummary: optimized={optimized}, originals_kept={kept}")
+          PY
+
+      - name: Commit smaller video files
+        shell: bash
+        run: |
+          if git diff --quiet -- videos/videos; then
+            echo "No selected video became smaller. No files changed."
+            exit 0
+          fi
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add videos/videos
+          git commit -m "Optimize selected MP4 videos"
+          git push
