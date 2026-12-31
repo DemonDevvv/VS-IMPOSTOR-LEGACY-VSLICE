@@ -29,7 +29,6 @@ jobs:
           import subprocess
           from pathlib import Path
 
-          # CRF 18 for the hand-drawn week 3 animations; CRF 21 for the others.
           settings = {
               "videos/videos/week1/post-week1.mp4": 21,
               "videos/videos/creditsLEGACY.mp4": 21,
@@ -40,51 +39,34 @@ jobs:
               "videos/videos/week3/oversight.mp4": 18,
           }
 
-          optimized = 0
-          kept = 0
-
+          optimized = kept = 0
           for filename, crf in settings.items():
               source = Path(filename)
               if not source.is_file():
                   raise SystemExit(f"Required video is missing: {filename}")
-
               original_size = source.stat().st_size
               temporary = source.with_name(source.stem + ".optimized.mp4")
-
               try:
-                  subprocess.run(
-                      [
-                          "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
-                          "-i", str(source),
-                          "-map", "0:v:0",
-                          "-map", "0:a?",
-                          "-map_metadata", "0",
-                          "-c", "copy",
-                          "-c:v:0", "libx264",
-                          "-preset", "slow",
-                          "-crf", str(crf),
-                          "-movflags", "+faststart",
-                          str(temporary),
-                      ],
-                      check=True,
-                  )
-
+                  subprocess.run([
+                      "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
+                      "-i", str(source),
+                      "-map", "0:v:0", "-map", "0:a?",
+                      "-map_metadata", "0",
+                      "-c", "copy", "-c:v:0", "libx264",
+                      "-preset", "slow", "-crf", str(crf),
+                      "-movflags", "+faststart", str(temporary),
+                  ], check=True)
                   new_size = temporary.stat().st_size
                   if new_size < original_size:
                       os.replace(temporary, source)
                       optimized += 1
-                      print(
-                          f"OPTIMIZED {filename}: "
-                          f"{original_size / 1048576:.2f} MiB -> "
-                          f"{new_size / 1048576:.2f} MiB (CRF {crf})"
-                      )
+                      print(f"OPTIMIZED {filename}: {original_size / 1048576:.2f} MiB -> {new_size / 1048576:.2f} MiB")
                   else:
                       kept += 1
                       print(f"KEPT original (re-encode was not smaller): {filename}")
               finally:
                   if temporary.exists():
                       temporary.unlink()
-
           print(f"\nSummary: optimized={optimized}, originals_kept={kept}")
           PY
 
@@ -100,4 +82,14 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add videos/videos
           git commit -m "Optimize selected MP4 videos"
-          git push
+
+          for attempt in 1 2 3 4 5; do
+            git fetch origin main
+            git rebase origin/main
+            if git push; then
+              exit 0
+            fi
+            sleep 3
+          done
+          echo "Push failed after 5 attempts."
+          exit 1
