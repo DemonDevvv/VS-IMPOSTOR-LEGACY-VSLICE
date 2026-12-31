@@ -5,12 +5,14 @@ on:
     workflows: ["Optimize song audio"]
     types: [completed]
     branches: [main]
+  workflow_dispatch:
 
 permissions:
   contents: write
 
 jobs:
   optimize:
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-latest
     steps:
       - name: Check out repository
@@ -18,14 +20,16 @@ jobs:
         with:
           ref: main
 
-      - name: Install oxipng
+      - name: Install optipng
         run: |
           sudo apt-get update
-          sudo apt-get install -y oxipng
+          sudo apt-get install -y optipng
 
       - name: Optimize PNG files without quality loss
+        shell: bash
         run: |
-          oxipng -o 4 --preserve --quiet --recursive images shared/images
+          find images shared/images -type f -iname '*.png' -print0 |
+            xargs -0 -r optipng -o4 -preserve -quiet
 
       - name: Commit optimized images
         shell: bash
