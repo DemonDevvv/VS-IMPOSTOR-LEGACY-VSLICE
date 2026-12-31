@@ -2,6 +2,10 @@ name: Audit image assets (read-only)
 
 on:
   workflow_dispatch:
+  push:
+    paths:
+      - 'tools/audit_image_assets.py'
+      - '.github/workflows/audit-image-assets.yml'
 
 permissions:
   contents: read
