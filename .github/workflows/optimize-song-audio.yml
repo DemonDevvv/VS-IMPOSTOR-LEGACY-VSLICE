@@ -1,4 +1,5 @@
 name: Optimize song audio
+# Re-run trigger after the first successful optimization
 
 on:
   push:
