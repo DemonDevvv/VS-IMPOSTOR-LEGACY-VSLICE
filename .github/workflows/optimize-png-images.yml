@@ -37,7 +37,7 @@ jobs:
           from concurrent.futures import ThreadPoolExecutor, as_completed
           from pathlib import Path
 
-          signature = b"\\x89PNG\\r\\n\\x1a\\n"
+          signature = b"\x89PNG\r\n\x1a\n"
           files = []
           skipped = 0
 
@@ -61,6 +61,8 @@ jobs:
                       skipped += 1
 
           print(f"Found {len(files)} genuine PNG files; skipped {skipped} mislabeled or unreadable files.")
+          if not files:
+              raise SystemExit("ERROR: No genuine PNG files found; refusing to report success.")
 
           def optimize(path):
               result = subprocess.run(
@@ -68,7 +70,7 @@ jobs:
                   text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT
               )
               if result.returncode:
-                  return f"WARNING optipng exit {result.returncode}: {path}\\n{result.stdout}"
+                  return f"WARNING optipng exit {result.returncode}: {path}\n{result.stdout}"
               return f"OK {path}"
 
           failures = 0
@@ -81,6 +83,8 @@ jobs:
                       failures += 1
 
           print(f"Summary: processed={len(files)}, skipped={skipped}, optipng_warnings={failures}")
+          if failures:
+              raise SystemExit(f"ERROR: optipng failed for {failures} file(s).")
           PY
 
       - name: Commit optimized images
