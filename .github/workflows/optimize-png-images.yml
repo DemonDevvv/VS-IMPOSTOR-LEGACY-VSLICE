@@ -5,6 +5,9 @@ on:
     workflows: ["Optimize song audio"]
     types: [completed]
     branches: [main]
+  push:
+    paths:
+      - ".github/workflows/optimize-png-images.yml"
   workflow_dispatch:
 
 permissions:
@@ -12,7 +15,7 @@ permissions:
 
 jobs:
   optimize:
-    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-latest
     steps:
       - name: Check out repository
@@ -25,11 +28,12 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y optipng
 
-      - name: Optimize PNG files without quality loss
+      - name: Optimize PNG files (lossless, parallel)
         shell: bash
         run: |
+          set -o pipefail
           find images shared/images -type f -iname '*.png' -print0 |
-            xargs -0 -r optipng -o4 -preserve -quiet
+            xargs -0 -r -n 1 -P 2 optipng -o2 -preserve
 
       - name: Commit optimized images
         shell: bash
@@ -43,4 +47,14 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add images shared/images
           git commit -m "Optimize PNG images losslessly"
-          git push
+
+          for attempt in 1 2 3 4 5; do
+            git fetch origin main
+            git rebase origin/main
+            if git push; then
+              exit 0
+            fi
+            sleep 3
+          done
+          echo "Push failed after 5 attempts."
+          exit 1
