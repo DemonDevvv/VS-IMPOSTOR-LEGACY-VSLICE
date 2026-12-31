@@ -41,6 +41,7 @@ def optimize_image(path):
     fd, name = tempfile.mkstemp(prefix=".lossless-", suffix=path.suffix, dir=path.parent)
     os.close(fd)
     temp = Path(name)
+    temp.unlink(missing_ok=True)
     try:
         if fmt == "PNG":
             cmd = ["optipng", "-o7", "-quiet", "-out", str(temp), str(path)]
@@ -86,6 +87,7 @@ def optimize_video(path):
     fd, name = tempfile.mkstemp(prefix=".lossless-", suffix=".mp4", dir=path.parent)
     os.close(fd)
     temp = Path(name)
+    temp.unlink(missing_ok=True)
     try:
         cmd = [
             "ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-i", str(path),
