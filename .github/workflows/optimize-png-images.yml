@@ -26,9 +26,9 @@ jobs:
       - name: Install lossless image optimizers
         run: |
           sudo apt-get update
-          sudo apt-get install -y optipng libjpeg-turbo-progs gifsicle webp
+          sudo apt-get install -y optipng libjpeg-turbo-progs gifsicle webp imagemagick
 
-      - name: Optimize supported image formats (lossless)
+      - name: Detect and optimize images by actual file format
         shell: bash
         run: |
           python3 - <<'PY'
@@ -39,65 +39,54 @@ jobs:
           from pathlib import Path
 
           roots = (Path("images"), Path("shared/images"))
-          handlers = {
-              ".png": "png",
-              ".jpg": "jpeg",
-              ".jpeg": "jpeg",
-              ".gif": "gif",
-              ".webp": "webp",
-          }
-          signatures = {
-              "png": lambda b: b.startswith(b"\x89PNG\r\n\x1a\n"),
-              "jpeg": lambda b: b.startswith(b"\xff\xd8\xff"),
-              "gif": lambda b: b.startswith((b"GIF87a", b"GIF89a")),
-              "webp": lambda b: len(b) >= 12 and b[:4] == b"RIFF" and b[8:12] == b"WEBP",
-          }
+          candidates = []
+          for root in roots:
+              if root.exists():
+                  candidates.extend(p for p in root.rglob("*") if p.is_file())
 
+          def identify(path):
+              result = subprocess.run(
+                  ["identify", "-ping", "-format", "%m", f"{path}[0]"],
+                  text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE
+              )
+              if result.returncode:
+                  return None
+              return result.stdout.strip().upper()
+
+          supported = {"PNG", "JPEG", "JPG", "GIF", "WEBP"}
           files = []
           skipped = 0
-          for root in roots:
-              if not root.exists():
-                  continue
-              for path in root.rglob("*"):
-                  if not path.is_file():
-                      continue
-                  kind = handlers.get(path.suffix.lower())
-                  if not kind:
-                      continue
-                  try:
-                      with path.open("rb") as stream:
-                          valid = signatures[kind](stream.read(16))
-                  except OSError as error:
-                      print(f"SKIP unreadable {path}: {error}")
-                      skipped += 1
-                      continue
-                  if valid:
-                      files.append((path, kind))
-                  else:
-                      print(f"SKIP invalid {kind.upper()} signature: {path}")
-                      skipped += 1
+          for path in candidates:
+              fmt = identify(path)
+              if fmt in supported:
+                  files.append((path, fmt))
+              elif fmt:
+                  print(f"SKIP unsupported format {fmt}: {path}")
+                  skipped += 1
+              else:
+                  # Non-image assets and unreadable files are not treated as images.
+                  skipped += 1
 
-          print(f"Found {len(files)} supported images; skipped {skipped} invalid or unreadable files.")
+          print(f"Detected {len(files)} optimizable images by file contents; skipped {skipped} other files.")
           if not files:
-              raise SystemExit("ERROR: No supported image files found.")
+              raise SystemExit("ERROR: No supported images detected.")
 
           def optimize(item):
-              path, kind = item
+              path, fmt = item
               before = path.stat().st_size
-              if kind == "png":
-                  command = ["optipng", "-o2", "-preserve", str(path)]
-                  result = subprocess.run(command, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-                  if result.returncode:
-                      return ("ERROR", path, before, path.stat().st_size, result.stdout)
-              else:
-                  suffix = path.suffix
-                  fd, temp_name = tempfile.mkstemp(prefix=f".{path.stem}.", suffix=suffix, dir=path.parent)
-                  os.close(fd)
-                  temp = Path(temp_name)
-                  try:
-                      if kind == "jpeg":
-                          command = ["jpegtran", "-copy", "all", "-optimize", "-progressive", "-outfile", str(temp), str(path)]
-                      elif kind == "gif":
+              fd, temp_name = tempfile.mkstemp(prefix=f".{path.stem}.", suffix=path.suffix, dir=path.parent)
+              os.close(fd)
+              temp = Path(temp_name)
+              try:
+                  if fmt == "PNG":
+                      command = ["optipng", "-o2", "-preserve", str(path)]
+                      result = subprocess.run(command, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+                      if result.returncode:
+                          return ("ERROR", path, before, path.stat().st_size, result.stdout)
+                  else:
+                      if fmt in ("JPEG", "JPG"):
+                          command = ["jpegtran", "-copy", "all", "-optimize", "-outfile", str(temp), str(path)]
+                      elif fmt == "GIF":
                           command = ["gifsicle", "-O3", str(path), "-o", str(temp)]
                       else:
                           command = ["cwebp", "-quiet", "-lossless", "-exact", "-metadata", "all", str(path), "-o", str(temp)]
@@ -108,17 +97,12 @@ jobs:
                       if after_temp < before:
                           os.chmod(temp, path.stat().st_mode)
                           os.replace(temp, path)
-                      else:
-                          temp.unlink(missing_ok=True)
-                  finally:
-                      temp.unlink(missing_ok=True)
+                  after = path.stat().st_size
+                  return ("REDUCED" if after < before else "UNCHANGED", path, before, after, "")
+              finally:
+                  temp.unlink(missing_ok=True)
 
-              after = path.stat().st_size
-              return ("CHANGED" if after < before else "UNCHANGED", path, before, after, "")
-
-          changed = 0
-          failures = 0
-          saved = 0
+          reduced = failures = saved = 0
           with ThreadPoolExecutor(max_workers=2) as pool:
               futures = [pool.submit(optimize, item) for item in files]
               for future in as_completed(futures):
@@ -126,14 +110,14 @@ jobs:
                   if status == "ERROR":
                       failures += 1
                       print(f"ERROR {path}: {output}", flush=True)
-                  elif status == "CHANGED":
-                      changed += 1
+                  elif status == "REDUCED":
+                      reduced += 1
                       saved += before - after
-                      print(f"OPTIMIZED {path}: {before} -> {after} bytes", flush=True)
+                      print(f"REDUCED {path}: {before} -> {after} bytes", flush=True)
                   else:
                       print(f"UNCHANGED {path}: {before} bytes", flush=True)
 
-          print(f"Summary: scanned={len(files)}, reduced={changed}, unchanged={len(files)-changed}, skipped={skipped}, errors={failures}, bytes_saved={saved}")
+          print(f"Summary: detected={len(files)}, reduced={reduced}, unchanged={len(files)-reduced-failures}, skipped={skipped}, errors={failures}, bytes_saved={saved}")
           if failures:
               raise SystemExit(f"ERROR: {failures} image(s) could not be optimized.")
           PY
