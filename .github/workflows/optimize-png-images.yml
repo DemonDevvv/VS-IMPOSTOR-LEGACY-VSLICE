@@ -28,12 +28,60 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y optipng
 
-      - name: Optimize PNG files (lossless, parallel)
+      - name: Optimize genuine PNG files (lossless, parallel)
         shell: bash
         run: |
-          set -o pipefail
-          find images shared/images -type f -iname '*.png' -print0 |
-            xargs -0 -r -n 1 -P 2 optipng -o2 -preserve
+          python3 - <<'PY'
+          import os
+          import subprocess
+          from concurrent.futures import ThreadPoolExecutor, as_completed
+          from pathlib import Path
+
+          signature = b"\\x89PNG\\r\\n\\x1a\\n"
+          files = []
+          skipped = 0
+
+          for root in (Path("images"), Path("shared/images")):
+              if not root.exists():
+                  continue
+              for path in root.rglob("*"):
+                  if not path.is_file() or path.suffix.lower() != ".png":
+                      continue
+                  try:
+                      with path.open("rb") as stream:
+                          is_png = stream.read(8) == signature
+                  except OSError as error:
+                      print(f"SKIP unreadable {path}: {error}")
+                      skipped += 1
+                      continue
+                  if is_png:
+                      files.append(path)
+                  else:
+                      print(f"SKIP mislabeled/non-PNG file: {path}")
+                      skipped += 1
+
+          print(f"Found {len(files)} genuine PNG files; skipped {skipped} mislabeled or unreadable files.")
+
+          def optimize(path):
+              result = subprocess.run(
+                  ["optipng", "-o2", "-preserve", str(path)],
+                  text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT
+              )
+              if result.returncode:
+                  return f"WARNING optipng exit {result.returncode}: {path}\\n{result.stdout}"
+              return f"OK {path}"
+
+          failures = 0
+          with ThreadPoolExecutor(max_workers=2) as pool:
+              futures = [pool.submit(optimize, path) for path in files]
+              for future in as_completed(futures):
+                  message = future.result()
+                  print(message, flush=True)
+                  if message.startswith("WARNING"):
+                      failures += 1
+
+          print(f"Summary: processed={len(files)}, skipped={skipped}, optipng_warnings={failures}")
+          PY
 
       - name: Commit optimized images
         shell: bash
