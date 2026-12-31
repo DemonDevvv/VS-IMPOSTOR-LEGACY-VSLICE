@@ -1,4 +1,4 @@
-name: Optimize PNG images (lossless)
+name: Optimize images (lossless)
 
 on:
   workflow_run:
@@ -23,82 +23,133 @@ jobs:
         with:
           ref: main
 
-      - name: Install optipng
+      - name: Install lossless image optimizers
         run: |
           sudo apt-get update
-          sudo apt-get install -y optipng
+          sudo apt-get install -y optipng libjpeg-turbo-progs gifsicle webp
 
-      - name: Optimize genuine PNG files (lossless, parallel)
+      - name: Optimize supported image formats (lossless)
         shell: bash
         run: |
           python3 - <<'PY'
           import os
           import subprocess
+          import tempfile
           from concurrent.futures import ThreadPoolExecutor, as_completed
           from pathlib import Path
 
-          signature = b"\x89PNG\r\n\x1a\n"
+          roots = (Path("images"), Path("shared/images"))
+          handlers = {
+              ".png": "png",
+              ".jpg": "jpeg",
+              ".jpeg": "jpeg",
+              ".gif": "gif",
+              ".webp": "webp",
+          }
+          signatures = {
+              "png": lambda b: b.startswith(b"\\x89PNG\\r\\n\\x1a\\n"),
+              "jpeg": lambda b: b.startswith(b"\\xff\\xd8\\xff"),
+              "gif": lambda b: b.startswith((b"GIF87a", b"GIF89a")),
+              "webp": lambda b: len(b) >= 12 and b[:4] == b"RIFF" and b[8:12] == b"WEBP",
+          }
+
           files = []
           skipped = 0
-
-          for root in (Path("images"), Path("shared/images")):
+          for root in roots:
               if not root.exists():
                   continue
               for path in root.rglob("*"):
-                  if not path.is_file() or path.suffix.lower() != ".png":
+                  if not path.is_file():
+                      continue
+                  kind = handlers.get(path.suffix.lower())
+                  if not kind:
                       continue
                   try:
                       with path.open("rb") as stream:
-                          is_png = stream.read(8) == signature
+                          valid = signatures[kind](stream.read(16))
                   except OSError as error:
                       print(f"SKIP unreadable {path}: {error}")
                       skipped += 1
                       continue
-                  if is_png:
-                      files.append(path)
+                  if valid:
+                      files.append((path, kind))
                   else:
-                      print(f"SKIP mislabeled/non-PNG file: {path}")
+                      print(f"SKIP invalid {kind.upper()} signature: {path}")
                       skipped += 1
 
-          print(f"Found {len(files)} genuine PNG files; skipped {skipped} mislabeled or unreadable files.")
+          print(f"Found {len(files)} supported images; skipped {skipped} invalid or unreadable files.")
           if not files:
-              raise SystemExit("ERROR: No genuine PNG files found; refusing to report success.")
+              raise SystemExit("ERROR: No supported image files found.")
 
-          def optimize(path):
-              result = subprocess.run(
-                  ["optipng", "-o2", "-preserve", str(path)],
-                  text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT
-              )
-              if result.returncode:
-                  return f"WARNING optipng exit {result.returncode}: {path}\n{result.stdout}"
-              return f"OK {path}"
+          def optimize(item):
+              path, kind = item
+              before = path.stat().st_size
+              if kind == "png":
+                  command = ["optipng", "-o2", "-preserve", str(path)]
+                  result = subprocess.run(command, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+                  if result.returncode:
+                      return ("ERROR", path, before, path.stat().st_size, result.stdout)
+              else:
+                  suffix = path.suffix
+                  fd, temp_name = tempfile.mkstemp(prefix=f".{path.stem}.", suffix=suffix, dir=path.parent)
+                  os.close(fd)
+                  temp = Path(temp_name)
+                  try:
+                      if kind == "jpeg":
+                          command = ["jpegtran", "-copy", "all", "-optimize", "-progressive", "-outfile", str(temp), str(path)]
+                      elif kind == "gif":
+                          command = ["gifsicle", "-O3", str(path), "-o", str(temp)]
+                      else:
+                          command = ["cwebp", "-quiet", "-lossless", "-exact", "-metadata", "all", str(path), "-o", str(temp)]
+                      result = subprocess.run(command, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+                      if result.returncode:
+                          return ("ERROR", path, before, before, result.stdout)
+                      after_temp = temp.stat().st_size
+                      if after_temp < before:
+                          os.chmod(temp, path.stat().st_mode)
+                          os.replace(temp, path)
+                      else:
+                          temp.unlink(missing_ok=True)
+                  finally:
+                      temp.unlink(missing_ok=True)
 
+              after = path.stat().st_size
+              return ("CHANGED" if after < before else "UNCHANGED", path, before, after, "")
+
+          changed = 0
           failures = 0
+          saved = 0
           with ThreadPoolExecutor(max_workers=2) as pool:
-              futures = [pool.submit(optimize, path) for path in files]
+              futures = [pool.submit(optimize, item) for item in files]
               for future in as_completed(futures):
-                  message = future.result()
-                  print(message, flush=True)
-                  if message.startswith("WARNING"):
+                  status, path, before, after, output = future.result()
+                  if status == "ERROR":
                       failures += 1
+                      print(f"ERROR {path}: {output}", flush=True)
+                  elif status == "CHANGED":
+                      changed += 1
+                      saved += before - after
+                      print(f"OPTIMIZED {path}: {before} -> {after} bytes", flush=True)
+                  else:
+                      print(f"UNCHANGED {path}: {before} bytes", flush=True)
 
-          print(f"Summary: processed={len(files)}, skipped={skipped}, optipng_warnings={failures}")
+          print(f"Summary: scanned={len(files)}, reduced={changed}, unchanged={len(files)-changed}, skipped={skipped}, errors={failures}, bytes_saved={saved}")
           if failures:
-              raise SystemExit(f"ERROR: optipng failed for {failures} file(s).")
+              raise SystemExit(f"ERROR: {failures} image(s) could not be optimized.")
           PY
 
       - name: Commit optimized images
         shell: bash
         run: |
           if git diff --quiet -- images shared/images; then
-            echo "No PNG files could be reduced."
+            echo "No image files could be reduced."
             exit 0
           fi
 
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add images shared/images
-          git commit -m "Optimize PNG images losslessly"
+          git commit -m "Optimize images losslessly"
 
           for attempt in 1 2 3 4 5; do
             git fetch origin main
