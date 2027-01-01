@@ -38,9 +38,16 @@ def set_api_version(package: Path, version: str) -> None:
     write_json(meta_path, meta)
 
 
-def copy_asset_family(image_root: Path, old_asset_path: str, destination_root: Path, preserve_relative: bool = False) -> bool:
-    """Copy a legacy asset and sidecars/atlas directory without recompressing it."""
-    source_base = image_root / old_asset_path
+def copy_asset_family(image_roots: list[Path], old_asset_path: str, destination_root: Path, preserve_relative: bool = False) -> bool:
+    """Copy an asset from the legacy image roots and preserve all sidecars/atlas files."""
+    source_base = None
+    for image_root in image_roots:
+        candidate = image_root / old_asset_path
+        if candidate.is_dir() or any(Path(str(candidate) + ext).is_file() for ext in IMAGE_EXTS):
+            source_base = candidate
+            break
+    if source_base is None:
+        return False
     copied = False
     destination_base = destination_root / old_asset_path if preserve_relative else destination_root / Path(old_asset_path).name
     destination_base.parent.mkdir(parents=True, exist_ok=True)
@@ -59,7 +66,7 @@ def copy_asset_family(image_root: Path, old_asset_path: str, destination_root: P
 
 
 def migrate_character(package: Path, source_json: Path, report: dict) -> None:
-    image_root = package / "images"
+    image_roots = [package / "images", package / "shared" / "images"]
     data = json.loads(source_json.read_text(encoding="utf-8"))
     char_id = source_json.stem
     old_path = data.get("assetPath")
@@ -68,7 +75,7 @@ def migrate_character(package: Path, source_json: Path, report: dict) -> None:
         return
 
     char_root = package / "gameplay" / "characters" / char_id
-    if not copy_asset_family(image_root, old_path, char_root):
+    if not copy_asset_family(image_roots, old_path, char_root):
         report["missing_character_assets"].append({"character": char_id, "assetPath": old_path})
         return
 
@@ -76,7 +83,7 @@ def migrate_character(package: Path, source_json: Path, report: dict) -> None:
     for animation in data.get("animations", []):
         extra_path = animation.get("assetPath")
         if isinstance(extra_path, str) and extra_path:
-            if copy_asset_family(image_root, extra_path, char_root):
+            if copy_asset_family(image_roots, extra_path, char_root):
                 animation["assetPath"] = Path(extra_path).name
             else:
                 report["warnings"].append(f"{char_id}: unresolved animation assetPath {extra_path}")
@@ -102,7 +109,9 @@ def migrate_character(package: Path, source_json: Path, report: dict) -> None:
 
 
 def migrate_stage(package: Path, source_json: Path, report: dict) -> None:
-    image_root = package / "images"
+    # Stage props are stored under shared/images in the legacy V-Slice layout.
+    # Some mods also keep stage resources under images, so search both roots.
+    image_roots = [package / "shared" / "images", package / "images"]
     data = json.loads(source_json.read_text(encoding="utf-8"))
     stage_id = source_json.stem
     stage_root = package / "gameplay" / "stages" / stage_id
@@ -113,14 +122,14 @@ def migrate_stage(package: Path, source_json: Path, report: dict) -> None:
         old_path = prop.get("assetPath")
         if not isinstance(old_path, str) or not old_path or old_path.startswith("#"):
             continue
-        if not copy_asset_family(image_root, old_path, stage_assets, preserve_relative=True):
+        if not copy_asset_family(image_roots, old_path, stage_assets, preserve_relative=True):
             unresolved.append(old_path)
             continue
         prop["assetPath"] = f"assets/{old_path}"
         for animation in prop.get("animations", []):
             extra_path = animation.get("assetPath")
             if isinstance(extra_path, str) and extra_path:
-                if copy_asset_family(image_root, extra_path, stage_assets, preserve_relative=True):
+                if copy_asset_family(image_roots, extra_path, stage_assets, preserve_relative=True):
                     animation["assetPath"] = f"assets/{extra_path}"
                 else:
                     report["warnings"].append(f"{stage_id}: unresolved animation assetPath {extra_path}")
