@@ -23,17 +23,31 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Build 0.8.8 and 0.8.9 packages
+      - name: Build and validate both packages
         run: python tools/build_dual_versions.py
 
-      - name: Upload separate ZIP artifacts
+      - name: Upload FNF 0.8.8 ZIP
         uses: actions/upload-artifact@v4
         with:
-          name: VS-Impostor-Legacy-VSlice-dual-build
-          path: |
-            dist/VS-Impostor-Legacy-VSlice-0.8.8.zip
-            dist/VS-Impostor-Legacy-VSlice-0.8.9.zip
-            dist/BUILD-REPORT.json
+          name: VS-Impostor-Legacy-VSlice-0.8.8
+          path: dist/VS-Impostor-Legacy-VSlice-0.8.8.zip
           if-no-files-found: error
           compression-level: 0
+          retention-days: 30
+
+      - name: Upload FNF 0.8.9 ZIP
+        uses: actions/upload-artifact@v4
+        with:
+          name: VS-Impostor-Legacy-VSlice-0.8.9
+          path: dist/VS-Impostor-Legacy-VSlice-0.8.9.zip
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 30
+
+      - name: Upload migration report
+        uses: actions/upload-artifact@v4
+        with:
+          name: VS-Impostor-Legacy-VSlice-build-report
+          path: dist/BUILD-REPORT.json
+          if-no-files-found: error
           retention-days: 30
