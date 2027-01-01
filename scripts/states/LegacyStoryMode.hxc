@@ -67,6 +67,8 @@ class LegacyStoryModeState extends AmongUIState
   var menuReady:Bool = false;
   var canZoom:Bool = true;
   var dragging:Bool = false;
+  // Keep the user's manual map pan instead of snapping back to the selected week.
+  var mapManuallyPanned:Bool = false;
   var dragX:Float = 0;
   var dragY:Float = 0;
   var dragStarted:Bool = false;
@@ -367,6 +369,8 @@ class LegacyStoryModeState extends AmongUIState
     }
     else if (node.id != 'root') face(node.direction);
     selected = node;
+    // Choosing a different week restores the normal camera follow behavior.
+    mapManuallyPanned = false;
     currentNodeId = Std.string(node.id);
     if (node.id != 'root' && node.sprite != null)
     {
@@ -666,7 +670,11 @@ class LegacyStoryModeState extends AmongUIState
     {
       var dx:Float = pointerX() - dragX;
       var dy:Float = pointerY() - dragY;
-      if (Math.abs(dx) > 2 || Math.abs(dy) > 2) dragStarted = true;
+      if (Math.abs(dx) > 2 || Math.abs(dy) > 2)
+      {
+        dragStarted = true;
+        mapManuallyPanned = true;
+      }
       mapCamera.scroll.x -= dx / mapCamera.zoom;
       mapCamera.scroll.y -= dy / mapCamera.zoom;
       dragX = pointerX();
@@ -694,7 +702,7 @@ class LegacyStoryModeState extends AmongUIState
     {
       var targetX:Float = selected.x - mapCamera.width * 0.5 / mapCamera.zoom + MAP_SHIFT_LEFT / mapCamera.zoom;
       var targetY:Float = selected.y - mapCamera.height * 0.5 / mapCamera.zoom + MAP_SHIFT_UP / mapCamera.zoom;
-      if (!dragging)
+      if (!dragging && !mapManuallyPanned)
       {
         mapCamera.scroll.x = FlxMath.lerp(mapCamera.scroll.x, targetX, 1 - Math.pow(0.85, elapsed * 60));
         mapCamera.scroll.y = FlxMath.lerp(mapCamera.scroll.y, targetY, 1 - Math.pow(0.85, elapsed * 60));
