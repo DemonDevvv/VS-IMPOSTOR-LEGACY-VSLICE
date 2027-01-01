@@ -97,20 +97,21 @@ def migrate_character(package: Path, source_json: Path, report: dict) -> None:
     icon_id = data.get("healthIcon", {}).get("id", char_id)
     # 0.8.9 looks for freeplay character icons in ui/freeplay/characters.
     # Resolve icons from either legacy asset root, without relying on a removed variable.
-    icon_candidates = []
-    for image_root in image_roots:
-        icon_candidates.extend([
-            image_root / "icons" / f"icon-{icon_id}.png",
-            image_root / "freeplay" / "icons" / f"{icon_id}pixel.png",
-        ])
-    ui_icon = package / "ui" / "freeplay" / "characters" / f"{icon_id}.png"
+    icon_candidates = [
+        root / relative
+        for root in image_roots
+        for relative in (
+            Path("icons") / f"icon-{icon_id}.png",
+            Path("freeplay") / "icons" / f"{icon_id}pixel.png",
+        )
+    ]
+    ui_icon = package / "gameplay" / "characters" / char_id / f"icon-{icon_id}.png"
     for icon_source in icon_candidates:
         if icon_source.is_file():
-            ui_icon.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(icon_source, ui_icon)
             break
     else:
-        report["warnings"].append(f"{char_id}: no freeplay icon found for healthIcon id {icon_id}")
+        report["warnings"].append(f"{char_id}: no icon found for healthIcon id {icon_id}")
     report["characters_migrated"] += 1
 
 
