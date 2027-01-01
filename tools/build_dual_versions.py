@@ -38,11 +38,11 @@ def set_api_version(package: Path, version: str) -> None:
     write_json(meta_path, meta)
 
 
-def copy_asset_family(image_root: Path, old_asset_path: str, destination_root: Path) -> bool:
+def copy_asset_family(image_root: Path, old_asset_path: str, destination_root: Path, preserve_relative: bool = False) -> bool:
     """Copy a legacy asset and sidecars/atlas directory without recompressing it."""
     source_base = image_root / old_asset_path
     copied = False
-    destination_base = destination_root / Path(old_asset_path).name
+    destination_base = destination_root / old_asset_path if preserve_relative else destination_root / Path(old_asset_path).name
     destination_base.parent.mkdir(parents=True, exist_ok=True)
 
     for ext in IMAGE_EXTS:
@@ -106,10 +106,10 @@ def migrate_stage(package: Path, source_json: Path, report: dict) -> None:
         old_path = prop.get("assetPath")
         if not isinstance(old_path, str) or not old_path or old_path.startswith("#"):
             continue
-        if not copy_asset_family(image_root, old_path, stage_assets):
+        if not copy_asset_family(image_root, old_path, stage_assets, preserve_relative=True):
             unresolved.append(old_path)
             continue
-        prop["assetPath"] = f"assets/{Path(old_path).name}"
+        prop["assetPath"] = f"assets/{old_path}"
 
     if unresolved:
         report["missing_stage_assets"].append({"stage": stage_id, "assetPaths": unresolved})
