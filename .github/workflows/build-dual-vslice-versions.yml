@@ -2,6 +2,10 @@ name: Build dual V-Slice versions
 
 on:
   workflow_dispatch:
+  push:
+    paths:
+      - 'tools/build_dual_versions.py'
+      - '.github/workflows/build-dual-vslice-versions.yml'
 
 permissions:
   contents: read
