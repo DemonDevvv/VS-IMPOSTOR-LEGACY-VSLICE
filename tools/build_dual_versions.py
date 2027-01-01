@@ -73,6 +73,13 @@ def migrate_character(package: Path, source_json: Path, report: dict) -> None:
         return
 
     data["assetPath"] = Path(old_path).name
+    for animation in data.get("animations", []):
+        extra_path = animation.get("assetPath")
+        if isinstance(extra_path, str) and extra_path:
+            if copy_asset_family(image_root, extra_path, char_root):
+                animation["assetPath"] = Path(extra_path).name
+            else:
+                report["warnings"].append(f"{char_id}: unresolved animation assetPath {extra_path}")
     write_json(char_root / f"{char_id}.json", data)
 
     # Character-specific HScript belongs beside its character in the reorganized layout.
@@ -110,6 +117,13 @@ def migrate_stage(package: Path, source_json: Path, report: dict) -> None:
             unresolved.append(old_path)
             continue
         prop["assetPath"] = f"assets/{old_path}"
+        for animation in prop.get("animations", []):
+            extra_path = animation.get("assetPath")
+            if isinstance(extra_path, str) and extra_path:
+                if copy_asset_family(image_root, extra_path, stage_assets, preserve_relative=True):
+                    animation["assetPath"] = f"assets/{extra_path}"
+                else:
+                    report["warnings"].append(f"{stage_id}: unresolved animation assetPath {extra_path}")
 
     if unresolved:
         report["missing_stage_assets"].append({"stage": stage_id, "assetPaths": unresolved})
