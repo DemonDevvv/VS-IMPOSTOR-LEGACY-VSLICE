@@ -1,0 +1,58 @@
+name: Optimize images only (lossless)
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - ".github/workflows/optimize-images-only-lossless.yml"
+
+permissions:
+  contents: write
+
+# Wait for the existing all-media run so both jobs never rewrite assets at once.
+concurrency:
+  group: optimize-all-media-losslessly
+  cancel-in-progress: false
+
+jobs:
+  optimize-images:
+    name: Compress tracked images losslessly
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: Install image optimizers
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y optipng libjpeg-turbo-progs gifsicle webp
+
+      - name: Optimize images only
+        run: python3 tools/optimize_media_lossless.py --images-only
+
+      - name: Commit smaller verified images
+        shell: bash
+        run: |
+          if git diff --quiet; then
+            echo "No image became smaller. All originals retained."
+            exit 0
+          fi
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -u
+          git commit -m "Optimize images losslessly"
+
+          for attempt in 1 2 3 4 5; do
+            git fetch origin main
+            git rebase origin/main
+            if git push; then
+              exit 0
+            fi
+            sleep 4
+          done
+          echo "Push failed after 5 attempts."
+          exit 1
