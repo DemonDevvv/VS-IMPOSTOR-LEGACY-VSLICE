@@ -44,7 +44,7 @@ def optimize_image(path):
     temp.unlink(missing_ok=True)
     try:
         if fmt == "PNG":
-            cmd = ["optipng", "-o2", "-quiet", "-out", str(temp), str(path)]
+            cmd = ["optipng", "-o1", "-quiet", "-out", str(temp), str(path)]
         elif fmt == "JPEG":
             cmd = ["jpegtran", "-copy", "all", "-optimize", "-progressive", "-outfile", str(temp), str(path)]
         elif fmt == "GIF":
@@ -116,6 +116,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--images-only", action="store_true")
     parser.add_argument("--videos-only", action="store_true")
+    parser.add_argument("--png-only", action="store_true", help="Process only PNG files")
     args = parser.parse_args()
     do_images = not args.videos_only
     do_videos = not args.images_only
@@ -130,7 +131,9 @@ def main():
         if not p.is_file():
             continue
         if do_images and image_format(p):
-            image_paths.append(p)
+            fmt = image_format(p)
+            if not args.png_only or fmt == "PNG":
+                image_paths.append(p)
         if do_videos and p.suffix.lower() == ".mp4" and p.parts and p.parts[0] == "videos":
             video_paths.append(p)
 
@@ -138,7 +141,10 @@ def main():
     if image_paths:
         with ThreadPoolExecutor(max_workers=2) as pool:
             futures = [pool.submit(optimize_image, p) for p in image_paths]
-            for f in as_completed(futures): results.append(f.result())
+            for f in as_completed(futures):
+                item = f.result()
+                results.append(item)
+                print(f"{item[0]} {item[1]}: {item[2]} -> {item[3]} bytes | {item[4]}", flush=True)
     for p in sorted(video_paths):
         print(f"VIDEO START {p}", flush=True)
         results.append(optimize_video(p))
