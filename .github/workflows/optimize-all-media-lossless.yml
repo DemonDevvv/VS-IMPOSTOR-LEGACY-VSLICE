@@ -1,4 +1,4 @@
-name: Optimize all media losslessly
+name: Optimize PNGs only (OptiPNG O1)
 
 on:
   workflow_dispatch:
@@ -11,7 +11,7 @@ permissions:
   contents: write
 
 concurrency:
-  group: optimize-all-media-losslessly
+  group: optimize-pngs-o1
   cancel-in-progress: false
 
 jobs:
@@ -24,26 +24,26 @@ jobs:
         with:
           ref: main
 
-      - name: Install lossless optimizers and FFmpeg
+      - name: Install OptiPNG only
         run: |
           sudo apt-get update
-          sudo apt-get install -y optipng libjpeg-turbo-progs gifsicle webp ffmpeg
+          sudo apt-get install -y optipng
 
-      - name: Optimize every tracked image and MP4 without quality loss
-        run: python3 tools/optimize_media_lossless.py
+      - name: Optimize PNG files only (lossless, OptiPNG O1)
+        run: python3 tools/optimize_media_lossless.py --png-only
 
       - name: Commit only verified smaller files
         shell: bash
         run: |
-          if git diff --quiet -- images shared/images videos; then
+          if git diff --quiet -- "*.png" "*.PNG"; then
             echo "No media file became smaller. Originals retained."
             exit 0
           fi
 
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add -A -- images shared/images videos
-          git commit -m "Optimize all media losslessly"
+          git add -A -- "*.png" "*.PNG"
+          git commit -m "Optimize PNGs losslessly (OptiPNG O1)"
 
           for attempt in 1 2 3 4 5; do
             git fetch origin main
