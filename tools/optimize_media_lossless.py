@@ -44,7 +44,7 @@ def optimize_image(path):
     temp.unlink(missing_ok=True)
     try:
         if fmt == "PNG":
-            cmd = ["optipng", "-o7", "-quiet", "-out", str(temp), str(path)]
+            cmd = ["optipng", "-o2", "-quiet", "-out", str(temp), str(path)]
         elif fmt == "JPEG":
             cmd = ["jpegtran", "-copy", "all", "-optimize", "-progressive", "-outfile", str(temp), str(path)]
         elif fmt == "GIF":
