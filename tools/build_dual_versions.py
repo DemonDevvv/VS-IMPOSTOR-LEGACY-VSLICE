@@ -79,6 +79,18 @@ def migrate_character(package: Path, source_json: Path, report: dict) -> None:
     old_script = package / "scripts" / "characters" / f"{char_id}.hxc"
     if old_script.is_file():
         shutil.copy2(old_script, char_root / old_script.name)
+    # New UI freeplay icon location. Preserve the legacy files as well.
+    icon_id = data.get("healthIcon", {}).get("id", char_id)
+    icon_candidates = [
+        image_root / "icons" / f"icon-{icon_id}.png",
+        image_root / "freeplay" / "icons" / f"{icon_id}pixel.png",
+    ]
+    ui_icon = package / "ui" / "freeplay" / "characters" / f"{icon_id}.png"
+    for icon_source in icon_candidates:
+        if icon_source.is_file():
+            ui_icon.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(icon_source, ui_icon)
+            break
     report["characters_migrated"] += 1
 
 
@@ -137,8 +149,19 @@ def migrate_089(package: Path) -> dict:
             except (json.JSONDecodeError, OSError, ValueError) as exc:
                 report["warnings"].append(f"{source_json.name}: {exc}")
 
-    # Relocate the six character scripts into their new per-character folders.
-    # Keep the original scripts tree intact for scripts still referenced globally.
+    # Song scripts are colocated with their song in the reorganized gameplay tree.
+    songs_script_dir = package / "scripts" / "songs"
+    if songs_script_dir.is_dir():
+        for song_script in sorted(songs_script_dir.glob("*.hxc")):
+            song_id = song_script.stem
+            song_root = package / "gameplay" / "songs" / song_id
+            song_root.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(song_script, song_root / song_script.name)
+            metadata = package / "data" / "songs" / song_id / f"{song_id}-metadata.json"
+            if metadata.is_file():
+                shutil.copy2(metadata, song_root / metadata.name)
+
+    # Keep original script paths as well for backwards-compatibility fallbacks.
     report_path = package / "MIGRATION-REPORT-0.8.9.json"
     write_json(report_path, report)
     return report
